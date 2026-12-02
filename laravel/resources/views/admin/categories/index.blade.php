@@ -59,14 +59,21 @@
                 </div>
 
                 <div class="w-full overflow-x-auto">
-                    <table class="w-full min-w-[760px] text-left text-sm">
+                    <table class="w-full min-w-[920px] table-fixed text-left text-sm">
+                        <colgroup>
+                            <col class="w-[24%]">
+                            <col class="w-[22%]">
+                            <col>
+                            <col class="w-48">
+                            <col class="w-32">
+                        </colgroup>
                         <thead class="border-b border-gray-200 bg-gray-50">
                             <tr>
                                 <th class="px-4 py-3 font-medium text-gray-500">Tên danh mục</th>
                                 <th class="px-4 py-3 font-medium text-gray-500">Đường dẫn</th>
                                 <th class="px-4 py-3 font-medium text-gray-500">Mô tả</th>
                                 <th class="px-4 py-3 font-medium text-gray-500">Trạng thái</th>
-                                <th class="w-32 px-4 py-3 text-center font-medium text-gray-500 whitespace-nowrap">Thao tác</th>
+                                <th class="px-4 py-3 text-center font-medium text-gray-500 whitespace-nowrap">Thao tác</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-200">
@@ -99,13 +106,13 @@
                                             @endif
                                         </div>
                                     </td>
-                                    <td class="max-w-md px-4 py-3 align-top text-gray-600 [overflow-wrap:anywhere]">
+                                    <td class="px-4 py-3 align-top text-gray-600 [overflow-wrap:anywhere]">
                                         {{ $row['path'] }}
                                     </td>
-                                    <td class="max-w-sm px-4 py-3 align-top text-gray-600">
+                                    <td class="px-4 py-3 align-top text-gray-600">
                                         @if ($hasDescription)
                                             <p
-                                                class="line-clamp-2 min-w-[12rem] max-w-xs leading-5 [overflow-wrap:anywhere]"
+                                                class="line-clamp-2 leading-5 [overflow-wrap:anywhere]"
                                                 title="{{ $descriptionPreview }}"
                                             >{{ $descriptionPreview }}</p>
                                         @else
@@ -125,7 +132,7 @@
                                             </span>
                                         @endif
                                     </td>
-                                    <td class="w-32 px-4 py-3 align-middle whitespace-nowrap text-center">
+                                    <td class="px-4 py-3 align-middle whitespace-nowrap text-center">
                                         <div class="inline-flex items-center justify-center gap-2">
                                             <button
                                                 type="button"
