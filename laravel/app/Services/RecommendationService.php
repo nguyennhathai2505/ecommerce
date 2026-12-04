@@ -56,7 +56,11 @@ class RecommendationService
             : [];
 
         if ($recommendations === [] && $fallbackProductId !== null) {
-            $recommendations = $this->similarProducts($fallbackProductId);
+            $recommendations = $this->similarProducts(
+                $fallbackProductId,
+                $userId,
+                $anonymousId,
+            );
         }
 
         return $recommendations;
@@ -213,12 +217,21 @@ class RecommendationService
         ];
     }
 
-    private function similarProducts(int $productId): array
+    private function similarProducts(
+        int $productId,
+        ?int $userId,
+        ?string $anonymousId,
+    ): array
     {
+        $identity = array_filter([
+            'user_id' => $userId,
+            'anonymous_id' => $anonymousId,
+        ], static fn ($value): bool => $value !== null);
+
         return $this->itemsFrom($this->request(
             'get',
             "/api/v1/recommendations/similar/{$productId}",
-            ['limit' => 4],
+            ['limit' => 4] + $identity,
         ));
     }
 

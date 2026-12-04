@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import patch
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -13,6 +14,38 @@ from app.workers.event_consumer import process_event
 
 
 class EventConsumerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_event_is_saved_even_if_product_indexing_fails(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        db = sessionmaker(bind=engine)()
+        cache = MagicMock(spec=CacheService)
+        cache.delete_pattern = AsyncMock()
+        vector_store = MagicMock(spec=VectorStoreService)
+        event = (
+            b'{"event_id":"123e4567-e89b-42d3-a456-426614174001",'
+            b'"type":"product.viewed","timestamp":"2026-11-18T12:00:00Z",'
+            b'"user_id":null,"session_id":"session-1",'
+            b'"anonymous_id":"123e4567-e89b-42d3-a456-426614174002",'
+            b'"payload":{"product":{"product_id":7}},"version":1}'
+        )
+
+        try:
+            with patch(
+                "app.workers.event_consumer._sync_product",
+                new=AsyncMock(side_effect=RuntimeError("Qdrant unavailable")),
+            ):
+                await process_event(event, db, None, vector_store, cache)
+
+            self.assertEqual(db.query(InteractionEvent).count(), 1)
+            self.assertEqual(
+                db.query(InteractionEvent).one().event_type,
+                "product.viewed",
+            )
+        finally:
+            db.close()
+            Base.metadata.drop_all(bind=engine)
+            engine.dispose()
+
     async def test_duplicate_event_id_creates_only_one_interaction(self):
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(bind=engine)

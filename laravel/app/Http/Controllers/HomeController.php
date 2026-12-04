@@ -5,18 +5,21 @@ namespace App\Http\Controllers;
 use App\Models\Category;
 use App\Models\Product;
 use App\Services\CategoryService;
+use App\Services\RecommendationService;
 use App\Services\WishlistService;
+use Illuminate\Http\Request;
 
 class HomeController extends Controller
 {
     public function __construct(
         protected WishlistService $wishlistService,
         protected CategoryService $categoryService,
+        protected RecommendationService $recommendationService,
     )
     {
     }
 
-    public function index()
+    public function index(Request $request)
     {
         $user = auth()->user();
         $newProducts = $this->wishlistService->withWishlistStatus(
@@ -38,7 +41,23 @@ class HomeController extends Controller
             ->get();
 
         $categories = $this->categoryService->getActiveCategories(Category::where('status', 'active')->get());
+        $recommendationItems = $this->recommendationService->recommendationsFor(
+            $user?->isCustomer() ? (int) $user->getAuthIdentifier() : null,
+            $request->attributes->get('anonymous_id'),
+        );
+        $recommendationProducts = $this->recommendationService->productsFor($recommendationItems);
+        $recommendationReasons = collect($recommendationItems)->mapWithKeys(
+            static fn (array $item): array => [
+                (int) ($item['product_id'] ?? 0) => (string) ($item['reason'] ?? ''),
+            ],
+        );
 
-        return view('customer.home', compact('newProducts', 'popularProducts', 'categories'));
+        return view('customer.home', compact(
+            'newProducts',
+            'popularProducts',
+            'categories',
+            'recommendationProducts',
+            'recommendationReasons',
+        ));
     }
 }

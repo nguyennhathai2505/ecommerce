@@ -35,6 +35,7 @@ router = APIRouter(
 )
 settings = get_settings()
 RECOMMENDATION_TTL_SECONDS = 600
+RECOMMENDATION_RETENTION_SECONDS = 30 * 24 * 60 * 60
 
 
 async def _cached_response(
@@ -179,7 +180,7 @@ def _record_recommendations(
             Recommendation.recommendation_type == response.type,
         ).delete(synchronize_session=False)
         expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(
-            seconds=RECOMMENDATION_TTL_SECONDS
+            seconds=RECOMMENDATION_RETENTION_SECONDS
         )
         for item in response.items:
             db.add(
@@ -200,6 +201,107 @@ def _record_recommendations(
         db.rollback()
         logger.exception("Could not persist generated recommendations")
         raise
+
+
+async def _persist_similar_for_identity(
+    db: Session,
+    cache: CacheService,
+    response: RecommendationResponse,
+    user_id: Optional[int],
+    anonymous_id: Optional[str],
+    product_id: int,
+    category_id: Optional[int],
+) -> None:
+    if user_id is None and anonymous_id is None:
+        return
+
+    personalized = response.model_copy(update={"type": "personalized"})
+    _record_recommendations(
+        db,
+        personalized,
+        user_id,
+        anonymous_id,
+        {
+            "seed_product_id": product_id,
+            "category_id": category_id,
+            "source": "similar",
+        },
+    )
+    if user_id is not None:
+        await cache.delete_pattern(
+            f"recommendations:gemini:personalized:{user_id}:*"
+        )
+    if anonymous_id is not None:
+        await cache.delete_pattern(
+            f"recommendations:gemini:anonymous:{anonymous_id}:*"
+        )
+
+
+def _saved_recommendations(
+    db: Session,
+    user_id: Optional[int],
+    anonymous_id: Optional[str],
+    limit: int,
+) -> Optional[RecommendationResponse]:
+    if user_id is None and anonymous_id is None:
+        return None
+
+    query = (
+        db.query(Recommendation)
+        .join(
+            ProductFeature,
+            ProductFeature.product_id == Recommendation.product_id,
+        )
+        .filter(
+            Recommendation.recommendation_type == "personalized",
+            Recommendation.expires_at
+            > datetime.now(timezone.utc).replace(tzinfo=None),
+            ProductFeature.is_active.is_(True),
+            ProductFeature.stock_count > 0,
+        )
+    )
+
+    def load_for_identity(identity_query):
+        return (
+            identity_query.order_by(Recommendation.id.asc())
+            .limit(limit)
+            .all()
+        )
+
+    if user_id is not None:
+        saved = load_for_identity(query.filter(Recommendation.user_id == user_id))
+        if not saved and anonymous_id is not None:
+            saved = load_for_identity(
+                query.filter(
+                    Recommendation.user_id.is_(None),
+                    Recommendation.anonymous_id == anonymous_id,
+                )
+            )
+    else:
+        saved = load_for_identity(
+            query.filter(
+                Recommendation.user_id.is_(None),
+                Recommendation.anonymous_id == anonymous_id,
+            )
+        )
+    if not saved:
+        return None
+
+    generated_at = saved[0].created_at
+    return RecommendationResponse(
+        items=[
+            {
+                "product_id": item.product_id,
+                "score": item.score or 0.0,
+                "reason": item.reason,
+                "metadata": item.metadata_json,
+            }
+            for item in saved
+        ],
+        type="personalized",
+        source="database",
+        generated_at=generated_at.isoformat() if generated_at else None,
+    )
 
 
 async def _rank_candidates(
@@ -254,8 +356,29 @@ async def _recommend_for_identity(
 ) -> RecommendationResponse:
     cache_identity = str(user_id) if user_id is not None else str(anonymous_id)
     cache_key = f"recommendations:gemini:{'personalized' if user_id else 'anonymous'}:{cache_identity}:{limit}"
+    saved = _saved_recommendations(db, user_id, anonymous_id, limit)
+    if saved is not None:
+        await cache.set(
+            cache_key,
+            saved.model_dump(mode="json"),
+            ttl=RECOMMENDATION_TTL_SECONDS,
+        )
+        return saved
+
     cached = await _cached_response(cache, cache_key)
     if cached is not None:
+        if cached.items:
+            _record_recommendations(
+                db,
+                cached,
+                user_id,
+                anonymous_id,
+                {
+                    "user_id": user_id,
+                    "anonymous_id": anonymous_id,
+                    "source": "cache",
+                },
+            )
         return cached
 
     if user_id is not None:
@@ -384,6 +507,8 @@ async def _recommend_for_identity(
 async def recommend_similar_products(
     product_id: int = Path(gt=0),
     limit: int = Query(default=5, ge=1, le=50),
+    user_id: Optional[int] = Query(default=None, gt=0),
+    anonymous_id: Optional[UUID] = Query(default=None),
     db: Session = Depends(get_db),
     cache: CacheService = Depends(get_cache_service),
     embedding_service: Optional[EmbeddingService] = Depends(get_optional_embedding_service),
@@ -391,8 +516,18 @@ async def recommend_similar_products(
     vector_store: VectorStoreService = Depends(get_vector_store_service),
 ) -> RecommendationResponse:
     cache_key = f"recommendations:gemini:similar:{product_id}:{limit}"
+    anonymous_identity = str(anonymous_id) if anonymous_id else None
     cached = await _cached_response(cache, cache_key)
     if cached is not None:
+        await _persist_similar_for_identity(
+            db,
+            cache,
+            cached,
+            user_id,
+            anonymous_identity,
+            product_id,
+            None,
+        )
         return cached
 
     product = (
@@ -440,12 +575,14 @@ async def recommend_similar_products(
         )
 
     response = _response(items, "similar", source)
-    _record_recommendations(
+    await _persist_similar_for_identity(
         db,
+        cache,
         response,
-        None,
-        None,
-        {"seed_product_id": product_id, "category_id": product.category_id},
+        user_id,
+        anonymous_identity,
+        product_id,
+        product.category_id,
     )
     await cache.set(
         cache_key,

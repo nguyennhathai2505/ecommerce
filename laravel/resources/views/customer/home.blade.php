@@ -47,6 +47,24 @@
         </div>
     </section>
 
+    @if($recommendationProducts->isNotEmpty())
+        <section id="home-recommendations" class="mb-10 sm:mb-12">
+            <div class="mb-4 sm:mb-6">
+                <h2 class="text-xl font-bold text-gray-900 sm:text-2xl">Gợi ý dành cho bạn</h2>
+                <p class="mt-1 text-sm text-gray-500">Được chọn dựa trên những sản phẩm bạn quan tâm.</p>
+            </div>
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-6 lg:grid-cols-4">
+                @foreach($recommendationProducts as $product)
+                    @include('customer.partials.product-card', [
+                        'product' => $product,
+                        'recommendationReason' => $recommendationReasons[$product->id] ?? null,
+                        'trackRecommendation' => true,
+                    ])
+                @endforeach
+            </div>
+        </section>
+    @endif
+
     <!-- Categories -->
     <section>
         <h2 class="text-xl sm:text-2xl font-bold text-gray-900 mb-4 sm:mb-6">Danh mục nổi bật</h2>
@@ -64,3 +82,53 @@
         </div>
     </section>
 @endsection
+
+@push('scripts')
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const section = document.getElementById('home-recommendations');
+            if (!section) return;
+
+            const feedbackUrl = @json(route('recommendation.events'));
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+            const sendFeedback = (type, productId) => {
+                fetch(feedbackUrl, {
+                    method: 'POST',
+                    keepalive: true,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                    },
+                    body: JSON.stringify({ type, product_id: Number(productId) }),
+                }).catch(error => console.warn('Recommendation feedback was not recorded.', error));
+            };
+
+            const cards = section.querySelectorAll('[data-recommendation-product]');
+            if ('IntersectionObserver' in window) {
+                const observer = new IntersectionObserver(entries => {
+                    entries.forEach(entry => {
+                        if (!entry.isIntersecting) return;
+                        sendFeedback('recommendation.impressed', entry.target.dataset.recommendationProduct);
+                        observer.unobserve(entry.target);
+                    });
+                }, { threshold: 0.25 });
+                cards.forEach(card => observer.observe(card));
+            } else {
+                cards.forEach(card => sendFeedback(
+                    'recommendation.impressed',
+                    card.dataset.recommendationProduct,
+                ));
+            }
+
+            section.addEventListener('click', event => {
+                const link = event.target instanceof Element
+                    ? event.target.closest('[data-recommendation-click]')
+                    : null;
+                if (link) {
+                    sendFeedback('recommendation.clicked', link.dataset.recommendationClick);
+                }
+            });
+        });
+    </script>
+@endpush

@@ -144,9 +144,6 @@ async def process_event(
     if db.query(InteractionEvent.event_id).filter_by(event_id=event_id).first():
         return
 
-    for snapshot in _products_in_event(event):
-        await _sync_product(db, snapshot, embedding_service, vector_store)
-
     db.add(
         InteractionEvent(
             event_id=event_id,
@@ -181,6 +178,16 @@ async def process_event(
     except Exception:
         db.rollback()
         raise
+
+    for snapshot in _products_in_event(event):
+        try:
+            await _sync_product(db, snapshot, embedding_service, vector_store)
+        except Exception:
+            db.rollback()
+            logger.exception(
+                "Event %s was saved, but product snapshot indexing failed",
+                event_id,
+            )
 
     if event.user_id is not None:
         await cache.delete_pattern(
