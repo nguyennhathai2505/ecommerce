@@ -56,6 +56,7 @@ RUN apt-get update \
         intl \
         mbstring \
         opcache \
+        pcntl \
         pdo_mysql \
         sockets \
         xml \
