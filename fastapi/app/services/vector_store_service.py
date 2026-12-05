@@ -7,6 +7,13 @@ from app.utils.logger import logger
 
 settings = get_settings()
 
+PAYLOAD_INDEXES = {
+    "is_active": qdrant_models.PayloadSchemaType.BOOL,
+    "stock_count": qdrant_models.PayloadSchemaType.INTEGER,
+    "category_id": qdrant_models.PayloadSchemaType.INTEGER,
+    "base_price": qdrant_models.PayloadSchemaType.FLOAT,
+}
+
 
 def _build_qdrant_url(host: str, port: int, https: bool) -> str:
     endpoint = host.strip().rstrip("/")
@@ -44,7 +51,7 @@ class VectorStoreService:
         self.vector_size = settings.QDRANT_VECTOR_SIZE
 
     async def ensure_collection(self) -> None:
-        """Tạo collection nếu chưa tồn tại."""
+        """Create the collection and indexes required by recommendation filters."""
         try:
             collections = await self.client.get_collections()
             names = [c.name for c in collections.collections]
@@ -59,6 +66,25 @@ class VectorStoreService:
                 logger.info(f"Qdrant collection '{self.collection}' created")
             else:
                 logger.info(f"Qdrant collection '{self.collection}' exists")
+
+            collection_info = await self.client.get_collection(
+                collection_name=self.collection,
+            )
+            existing_indexes = collection_info.payload_schema or {}
+            for field_name, field_schema in PAYLOAD_INDEXES.items():
+                if field_name in existing_indexes:
+                    continue
+                await self.client.create_payload_index(
+                    collection_name=self.collection,
+                    field_name=field_name,
+                    field_schema=field_schema,
+                    wait=True,
+                )
+                logger.info(
+                    "Qdrant payload index created for %s (%s)",
+                    field_name,
+                    field_schema,
+                )
         except Exception as e:
             logger.error(f"Qdrant ensure_collection error: {e}")
             raise
